@@ -1,0 +1,132 @@
+{
+ "created": "2026-12-08T22:09:48+0700",
+ "engine": "llama.cpp version: 1.1.1-dev (build 12977, commit 1579b0254) built with Clang 22.1.8 for Windows x86_64",
+ "machine": {
+  "os": "Windows 10",
+  "arch": "AMD64",
+  "python": "3.11.9",
+  "chip": "AMD Ryzen 5 7500F 6-Core Processor",
+  "ram_gb": 32,
+  "gpu": "NVIDIA GeForce RTX 4060, 8188 MiB, 580.88"
+ },
+ "purpose": "Tách hiệu ứng quant khỏi hiệu ứng offload: Q4_K_M và Q8_0 trên cùng một thiết bị",
+ "command": "llama-bench -m Q4_K_M -m Q8_0 -p 512 -n 128 -r 3 <flags>",
+ "runs": [
+  {
+   "flags": "-ngl 0",
+   "note": "trọng số ở RAM, nhưng batch prefill lớn vẫn được llama.cpp đẩy sang GPU (copy trọng số qua PCIe)",
+   "rows": [
+    {
+     "model": "Qwen3-8B-Q4_K_M.gguf",
+     "test": "pp512",
+     "avg_ts": 810.71501,
+     "stddev_ts": 17.956985,
+     "samples_ts": [
+      790.7,
+      816.03,
+      825.414
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    },
+    {
+     "model": "Qwen3-8B-Q4_K_M.gguf",
+     "test": "tg128",
+     "avg_ts": 9.253654,
+     "stddev_ts": 0.097255,
+     "samples_ts": [
+      9.14286,
+      9.32491,
+      9.2932
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    },
+    {
+     "model": "Qwen3-8B-Q8_0.gguf",
+     "test": "pp512",
+     "avg_ts": 573.816393,
+     "stddev_ts": 6.492719,
+     "samples_ts": [
+      566.389,
+      576.649,
+      578.412
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    },
+    {
+     "model": "Qwen3-8B-Q8_0.gguf",
+     "test": "tg128",
+     "avg_ts": 5.813906,
+     "stddev_ts": 0.3825,
+     "samples_ts": [
+      5.73773,
+      6.22876,
+      5.47522
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    }
+   ]
+  },
+  {
+   "flags": "-dev none -ngl 0",
+   "note": "CPU thuần, 6 luồng (Ryzen 5 7500F)",
+   "rows": [
+    {
+     "model": "Qwen3-8B-Q4_K_M.gguf",
+     "test": "pp512",
+     "avg_ts": 60.480898,
+     "stddev_ts": 1.224992,
+     "samples_ts": [
+      60.9234,
+      61.4231,
+      59.0961
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    },
+    {
+     "model": "Qwen3-8B-Q4_K_M.gguf",
+     "test": "tg128",
+     "avg_ts": 10.555058,
+     "stddev_ts": 0.100671,
+     "samples_ts": [
+      10.5731,
+      10.4466,
+      10.6455
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    },
+    {
+     "model": "Qwen3-8B-Q8_0.gguf",
+     "test": "pp512",
+     "avg_ts": 24.782258,
+     "stddev_ts": 1.56181,
+     "samples_ts": [
+      23.1673,
+      24.8945,
+      26.2849
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    },
+    {
+     "model": "Qwen3-8B-Q8_0.gguf",
+     "test": "tg128",
+     "avg_ts": 5.963222,
+     "stddev_ts": 0.546825,
+     "samples_ts": [
+      5.33896,
+      6.19326,
+      6.35745
+     ],
+     "repeats": 3,
+     "n_threads": 6
+    }
+   ]
+  }
+ ]
+}
