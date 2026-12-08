@@ -1,6 +1,6 @@
 {
- "max_mean_kld": null,
- "min_same_top_pct": null,
- "max_vi_drop_pts": null,
- "why": ""
+ "max_mean_kld": 0.05,
+ "min_same_top_pct": 90,
+ "max_vi_drop_pts": 7,
+ "why": "Trợ lý Vận hành gọi tool và trả mã đơn/biển số nên cần bám sát bản 16 bit: KLD ≤ 0,05 và ≥ 90 % token đầu trùng là mức lệch nhỏ đã thấy với quant 4–8 bit của model cỡ 8B; trên 30 task, ±1 câu (3,3 điểm) là nhiễu nên chấp nhận tụt tối đa 2 câu (≤ 7 điểm %) so với bản 16 bit."
 }
