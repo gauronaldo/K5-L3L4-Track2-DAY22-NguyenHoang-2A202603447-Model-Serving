@@ -46,8 +46,27 @@ def read_gate() -> dict:
     return g
 
 
-def bench(model: str, repeats: int) -> dict:
-    out = subprocess.run([find("llama-bench"), "-m", model, "-p", "512", "-n", "128", "-r", str(repeats), "-o", "json"],
+def fit_ngl(model: str, ctx: int = 4096) -> int | None:
+    """GPU layers llama.cpp's own fit step picks (what llama-server would run with); None if the tool is missing.
+    llama-bench has no fit step and defaults to -ngl 99, which fails when the model is larger than VRAM."""
+    try:
+        out = subprocess.run([find("llama-fit-params"), "-m", model, "-c", str(ctx)], capture_output=True, text=True, timeout=300)
+    except SystemExit:
+        return None
+    m = re.search(r"-ngl\s+(\d+)", out.stdout)
+    return int(m.group(1)) if m else None
+
+
+def kv_flags(kv_type: str, fa: str = "on") -> list[str]:
+    """-ctk/-ctv for a quantized KV cache (needs flash attention); empty for the default f16.
+    llama-bench spells flash attention as -fa 1, llama-server and llama-perplexity as -fa on."""
+    return [] if kv_type == "f16" else ["-ctk", kv_type, "-ctv", kv_type, "-fa", fa]
+
+
+def bench(model: str, repeats: int, kv_type: str = "f16") -> dict:
+    ngl = fit_ngl(model)
+    out = subprocess.run([find("llama-bench"), "-m", model, "-p", "512", "-n", "128", "-r", str(repeats), "-o", "json"]
+                         + (["-ngl", str(ngl)] if ngl is not None else []) + kv_flags(kv_type, fa="1"),
                          capture_output=True, text=True, timeout=1800)
     if out.returncode != 0:
         raise SystemExit(f"llama-bench lỗi:\n{out.stderr[-1500:]}")
@@ -55,14 +74,15 @@ def bench(model: str, repeats: int) -> dict:
     pp = next(r for r in rows if r["n_prompt"] > 0)
     tg = next(r for r in rows if r["n_gen"] > 0)
     return {"pp512_tok_s": pp["avg_ts"], "pp512_std": pp["stddev_ts"], "tg128_tok_s": tg["avg_ts"], "tg128_std": tg["stddev_ts"],
-            "tg128_samples": tg["samples_ts"], "repeats": repeats, "model_type": tg.get("model_type"), "device": tg.get("gpu_info") or tg.get("cpu_info")}
+            "tg128_samples": tg["samples_ts"], "repeats": repeats, "n_gpu_layers": tg.get("n_gpu_layers", ngl), "model_type": tg.get("model_type"), "device": tg.get("gpu_info") or tg.get("cpu_info")}
 
 
 _NUM = r"([-\d.]+)"
 
 
-def kld(model: str, base: str, ctx: int, chunks: int, log: Path) -> dict:
+def kld(model: str, base: str, ctx: int, chunks: int, log: Path, kv_type: str = "f16") -> dict:
     cmd = [find("llama-perplexity"), "-m", model, "--kl-divergence-base", base, "--kl-divergence", "-c", str(ctx), "--chunks", str(chunks)]
+    cmd += kv_flags(kv_type)
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(out.stdout + out.stderr, encoding="utf-8")
@@ -84,10 +104,11 @@ def make_base(base_model: str, ctx: int, chunks: int, out: Path) -> str:
     return str(out)
 
 
-def vi_score(model: str, port: int) -> dict:
+def vi_score(model: str, port: int, kv_type: str = "f16") -> dict:
     tasks = load_jsonl("vi_tasks.jsonl")
     rows = []
-    with llama_server(model, port, 4096, 1, log=ROOT / "results" / "logs" / f"vi-{Path(model).stem}.log") as (url, _):
+    with llama_server(model, port, 4096, 1, kv_flags(kv_type),
+                      log=ROOT / "results" / "logs" / f"vi-{Path(model).stem}-kv{kv_type}.log") as (url, _):
         for t in tasks:
             r = complete_sync(url, {"prompt": gate_prompt(t), "n_predict": 32, "temperature": 0, "seed": 0})
             rows.append({"id": t["id"], "kind": t["kind"], "ok": bool(r.ok and gate_correct(t, r.text)), "answer": t["answer"],
@@ -106,6 +127,11 @@ def main():
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--reference", help="model so điểm tiếng Việt (mặc định: file lớn nhất trong --models)")
     ap.add_argument("--port", type=int, default=8792)
+    ap.add_argument("--include", nargs="*", default=[], type=Path,
+                    help="quant JSON từ lần chạy trước (cùng base logits): gộp các dòng đã đo vào bảng và gate, "
+                         "dùng khi đĩa không đủ chứa mọi bản cùng lúc")
+    ap.add_argument("--kv-type", default="f16", help="kiểu KV cache khi đo (-ctk/-ctv), ví dụ q8_0")
+    ap.add_argument("--out", default="quant.json", help="tên file trong results/")
     a = ap.parse_args()
     gate = read_gate()
     if not (a.kld_base or a.base_model):
@@ -116,12 +142,19 @@ def main():
     for m in a.models:
         name = Path(m).name
         print(f"… {name}: llama-bench ×{a.repeats}")
-        b = bench(m, a.repeats)
+        b = bench(m, a.repeats, a.kv_type)
         print(f"… {name}: KLD ({a.chunks} chunk)")
-        k = kld(m, base, a.ctx, a.chunks, ROOT / "results" / "logs" / f"kld-{Path(m).stem}.log")
+        k = kld(m, base, a.ctx, a.chunks, ROOT / "results" / "logs" / f"kld-{Path(m).stem}-kv{a.kv_type}.log", a.kv_type)
         print(f"… {name}: 30 task tiếng Việt")
-        v = vi_score(m, a.port)
-        rows.append({"model": name, "size_gib": Path(m).stat().st_size / 2**30, **b, "kld": k, "vi": v})
+        v = vi_score(m, a.port, a.kv_type)
+        rows.append({"model": name, "kv_type": a.kv_type, "size_gib": Path(m).stat().st_size / 2**30, **b, "kld": k, "vi": v})
+    for inc in a.include:
+        prev = json.loads(inc.read_text(encoding="utf-8"))
+        if prev.get("kld_base") != Path(base).name:
+            raise SystemExit(f"{inc}: base logits khác ({prev.get('kld_base')} ≠ {Path(base).name}), không gộp được.")
+        for r in prev["rows"]:
+            r.pop("gate", None)
+            rows.append({**r, "measured": prev.get("created"), "from": inc.name})
 
     ref = next((r for r in rows if a.reference and r["model"] == Path(a.reference).name), max(rows, key=lambda r: r["size_gib"]))
     for r in rows:
@@ -139,12 +172,12 @@ def main():
                   "QUA" if r["gate"]["pass"] else "TRƯỢT"] for r in rows],
                 ["model", "GiB", "tg t/s", "pp t/s", "KLD", "top %", "VN", "gate"]))
     names = [r["model"].replace(".gguf", "") for r in rows]
-    svgplot.bars(ROOT / "results" / "quant.svg", names,
+    svgplot.bars(ROOT / "results" / (Path(a.out).stem + ".svg"), names,
                  [{"name": "tg128 t/s", "vals": [r["tg128_tok_s"] for r in rows]},
                   {"name": "điểm VN %", "vals": [r["vi"]["score_pct"] for r in rows]},
                   {"name": "same-top %", "vals": [r["kld"]["same_top_pct"] for r in rows]}],
                  title="Quant ladder: tốc độ decode, điểm tiếng Việt, tỉ lệ trùng token đầu", ylabel="")
-    save("quant.json", stamp(f"llama.cpp {version()}", gate_thresholds=gate, kld_base=Path(base).name, rows=rows))
+    save(a.out, stamp(f"llama.cpp {version()}", gate_thresholds=gate, kld_base=Path(base).name, rows=rows))
 
 
 if __name__ == "__main__":
