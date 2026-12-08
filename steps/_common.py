@@ -32,11 +32,17 @@ def machine() -> dict:
                 if line.startswith("MemTotal"):
                     info["ram_gb"] = round(int(line.split()[1]) / 2**20)
                     break
-            gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True)
-            if gpu.returncode == 0 and gpu.stdout.strip():
-                info["gpu"] = gpu.stdout.strip().splitlines()[0]
+        elif platform.system() == "Windows":
+            ps = lambda q: subprocess.run(["powershell", "-NoProfile", "-Command", q], capture_output=True, text=True).stdout.strip()  # noqa: E731
+            info["chip"] = ps("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name") or platform.processor()
+            info["ram_gb"] = round(int(ps("(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory")) / 2**30)
         else:
             info["chip"] = platform.processor()
+        if platform.system() in ("Linux", "Windows"):
+            gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+                                 capture_output=True, text=True)
+            if gpu.returncode == 0 and gpu.stdout.strip():
+                info["gpu"] = gpu.stdout.strip().splitlines()[0]
     except Exception:  # noqa: BLE001 - metadata is best effort
         pass
     return info

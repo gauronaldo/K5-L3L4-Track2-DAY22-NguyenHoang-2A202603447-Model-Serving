@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import statistics
+from pathlib import Path
 
 from _common import ROOT, find_model, save, stamp, table
 
@@ -50,7 +51,7 @@ def run_variant(model: str, layout: str, reuse: int, turns: int, port: int, n_pr
                     print(f"  ⚠ lượt này mất {r.e2e:.0f}s → còn ~{left:.0f} phút cho {layout}·reuse {reuse}. "
                           f"Hết giờ thì Ctrl+C, chạy lại với --turns 10 (ghi rõ trong REPORT) hoặc dùng model nhỏ hơn.")
     ttft = [x["ttft_s"] for x in rows]
-    return {"variant": f"{layout}·reuse {reuse}", "layout": layout, "cache_reuse": reuse, "argv": [argv[0].split("/")[-1]] + argv[1:],
+    return {"variant": f"{layout}·reuse {reuse}", "layout": layout, "cache_reuse": reuse, "argv": [Path(argv[0]).name] + argv[1:],
             "turns": rows, "ttft_median_s": statistics.median(ttft), "ttft_mean_s": statistics.fmean(ttft),
             "prompt_n_median": statistics.median(x["prompt_n"] or 0 for x in rows),
             "cache_n_median": statistics.median(x["cache_n"] or 0 for x in rows)}
@@ -97,7 +98,7 @@ def main():
         ROOT / "results" / "prompt_order.svg",
         [{"name": r["variant"], "pts": [(x["turn"] + 1, x["ttft_s"] * 1000) for x in r["turns"]]} for r in runs],
         title="TTFT theo lượt: cùng token, khác thứ tự", xlabel="lượt", ylabel="TTFT (ms)")
-    save("prompt_order.json", stamp(f"llama.cpp {version()}", model=model.split("/")[-1], n_predict=a.n_predict, runs=runs, trim_demo=trim))
+    save("prompt_order.json", stamp(f"llama.cpp {version()}", model=Path(model).name, n_predict=a.n_predict, runs=runs, trim_demo=trim))
 
 
 if __name__ == "__main__":
